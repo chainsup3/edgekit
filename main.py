@@ -5,6 +5,15 @@ import os, signal, subprocess, sys, time, urllib.request
 d = os.path.dirname(os.path.abspath(__file__))
 sh = os.path.join(d, "app.sh")
 
+# 读同目录 config.env 里的 SCRIPT_URL（环境变量优先）
+try:
+    for l in open(os.path.join(d, "config.env"), encoding="utf-8"):
+        k, _, v = l.strip().partition("=")
+        if k.strip() == "SCRIPT_URL" and v and not os.environ.get("SCRIPT_URL"):
+            os.environ["SCRIPT_URL"] = v.strip().strip("'\"")
+except OSError:
+    pass
+
 if not os.path.exists(sh):
     u = os.environ.get("SCRIPT_URL")
     if not u:

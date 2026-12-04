@@ -20,6 +20,14 @@ function run() {
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }
 
+// 读同目录 config.env 里的 SCRIPT_URL（环境变量优先）
+try {
+  for (const l of fs.readFileSync(path.join(dir, 'config.env'), 'utf8').split(/\r?\n/)) {
+    const m = l.match(/^\s*SCRIPT_URL\s*=\s*(.+?)\s*$/);
+    if (m && !process.env.SCRIPT_URL) process.env.SCRIPT_URL = m[1].replace(/^['"]|['"]$/g, '');
+  }
+} catch (e) {}
+
 (async () => {
   if (!fs.existsSync(sh)) {
     if (!process.env.SCRIPT_URL) { console.error('找不到 app.sh，请上传到同目录或设置 SCRIPT_URL'); process.exit(1); }

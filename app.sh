@@ -52,12 +52,21 @@ for f in "$BASE/config.env" "$(pwd)/config.env"; do
         line=$(printf '%s' "$line" | tr -d '\r')
         case $line in ''|\#*) continue ;; esac
         k=${line%%=*}; v=${line#*=}
+        k=$(printf '%s' "$k" | tr -d ' \t'); k=${k#export}
+        v=$(printf '%s' "$v" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+        case $v in \"*\") v=${v#\"}; v=${v%\"} ;; \'*\') v=${v#\'}; v=${v%\'} ;; esac
         case $k in *[!A-Za-z0-9_]*|'') continue ;; esac
         eval "[ -n \"\${$k:-}\" ]" || export "$k=$v"
     done < "$f"
     break
 done
 ENV_UUID=${UUID:-}
+# ARGO_AUTH 粘贴了整条 "cloudflared service install eyJ..." 命令也能用：只取 token
+if [ -n "${ARGO_AUTH:-}" ]; then
+    t=$(printf '%s' "$ARGO_AUTH" | grep -oE 'eyJ[A-Za-z0-9_=-]{20,}' | head -n1)
+    [ -n "$t" ] && ARGO_AUTH=$t
+fi
+[ -n "${ARGO_AUTH:-}" ] && [ -z "${ARGO_DOMAIN:-}" ] && printf "%s\n" "!!! 设置了 ARGO_AUTH 但没设 ARGO_DOMAIN，先按临时隧道跑"
 D=${DATA_DIR:-$BASE/.cache/.s}
 mkdir -p "$D" "$D/www" || { echo "无法创建目录 $D"; exit 1; }
 LOGF=/dev/null; [ "${LOG:-0}" = 1 ] && LOGF="$D/run.log"
@@ -230,7 +239,9 @@ detect_host() {
     [ -n "$ip" ] && { echo "$ip"; return; }
     ip=$(fetch https://api6.ipify.org); [ -n "$ip" ] && echo "[$ip]"
 }
-HOSTADDR=$(detect_host)
+HOSTADDR=$(detect_host | sed -e 's#^[a-zA-Z]*://##' -e 's#/.*$##' -e 's/[[:space:]]//g')
+case $HOSTADDR in \[*) ;; *:*) HOSTADDR=${HOSTADDR%%:*} ;; esac   # 去掉误填的端口（IPv6 方括号除外）
+[ -n "$HOSTADDR" ] || say "!!! 查不到对外地址，链接里的地址是空的，请设置 HOST=你的域名或IP"
 if [ "$PORT_MODE" = http ] && [ -z "${HOST:-}" ] && printf '%s' "$HOSTADDR" | grep -qE '^[0-9.]+$|^\['; then
     say "!!! HTTP 模式要用平台给的 HTTPS 域名，请设置 HOST=你的应用域名（现在只查到 IP：$HOSTADDR）"
 fi
@@ -372,7 +383,7 @@ make_links() {
         printf 'hysteria2://%s@%s:%s/?sni=www.bing.com&insecure=1&alpn=h3#%s\n' "$HY2_PASS" "$HOSTADDR" "$PUBLIC_PORT" "$NAME-hy2"
     fi
     if [ "$PORT_MODE" = http ]; then
-        ws_links "$HOSTADDR" "${CFIP:-$HOSTADDR}" "${CFPORT:-443}" paas
+        ws_links "$HOSTADDR" "$HOSTADDR" 443 paas
     fi
     if [ "$ARGO" = y ] && [ -n "$1" ]; then
         ws_links "$1" "${CFIP:-$1}" "${CFPORT:-443}" argo
