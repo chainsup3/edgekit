@@ -373,6 +373,66 @@ ws_links() {   # $1=域名(SNI/Host) $2=连接地址 $3=端口 $4=名字后缀
         "$NAME-$4-vmess" "$2" "$3" "$UUID" "$1" "$pm" "$1" | b64)
     printf 'vmess://%s\n' "$vm"
 }
+# ---------------- Clash / mihomo 配置 ----------------
+yq() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }   # YAML 双引号转义
+cy_add() { yq "$1" >> "$D/cy.names"; echo >> "$D/cy.names"; }
+cy_ws() {   # $1=域名 $2=连接地址 $3=端口 $4=后缀
+    for t in vless vmess; do
+        if [ "$t" = vless ]; then pp="/vl$WSPATH"; else pp="/vm$WSPATH"; fi
+        printf '  - name: "%s"\n    type: %s\n    server: "%s"\n    port: %s\n    uuid: "%s"\n' "$(yq "$NAME-$4-$t")" "$t" "$2" "$3" "$UUID"
+        [ "$t" = vmess ] && printf '    alterId: 0\n    cipher: auto\n'
+        printf '    udp: true\n    tls: true\n    servername: "%s"\n    client-fingerprint: chrome\n    network: ws\n    ws-opts:\n      path: "%s"\n      headers:\n        Host: "%s"\n      max-early-data: 2560\n      early-data-header-name: Sec-WebSocket-Protocol\n' "$1" "$(yq "$pp")" "$1"
+        cy_add "$NAME-$4-$t"
+    done
+}
+cy_list() { while IFS= read -r n; do [ -n "$n" ] && printf '      - "%s"\n' "$n"; done < "$D/cy.names"; }
+make_clash() {   # $1=Argo 域名
+    : > "$D/cy.names"
+    {
+    echo "mixed-port: 7890"
+    echo "allow-lan: false"
+    echo "mode: rule"
+    echo "log-level: info"
+    echo "ipv6: true"
+    echo "dns:"
+    echo "  enable: true"
+    echo "  enhanced-mode: fake-ip"
+    echo "  nameserver: [https://223.5.5.5/dns-query, https://1.12.12.12/dns-query]"
+    echo "proxies:"
+    if [ "$PORT_MODE" = reality ]; then
+        printf '  - name: "%s"\n    type: vless\n    server: "%s"\n    port: %s\n    uuid: "%s"\n    network: tcp\n    udp: true\n    tls: true\n    flow: xtls-rprx-vision\n    servername: "%s"\n    client-fingerprint: chrome\n    reality-opts:\n      public-key: "%s"\n      short-id: "%s"\n' \
+            "$(yq "$NAME-reality")" "$HOSTADDR" "$PUBLIC_PORT" "$UUID" "$REALITY_SNI" "$PBK" "$REALITY_SID"
+        cy_add "$NAME-reality"
+    fi
+    if [ "$HY2" = y ]; then
+        printf '  - name: "%s"\n    type: hysteria2\n    server: "%s"\n    port: %s\n    password: "%s"\n    sni: www.bing.com\n    skip-cert-verify: true\n    alpn: [h3]\n    up: "%s Mbps"\n    down: "%s Mbps"\n' \
+            "$(yq "$NAME-hy2")" "$HOSTADDR" "$PUBLIC_PORT" "$(yq "$HY2_PASS")" "${HY2_UP:-20}" "${HY2_DOWN:-50}"
+        cy_add "$NAME-hy2"
+    fi
+    [ "$PORT_MODE" = http ] && cy_ws "$HOSTADDR" "$HOSTADDR" 443 paas
+    [ "$ARGO" = y ] && [ -n "$1" ] && cy_ws "$1" "${CFIP:-$1}" "${CFPORT:-443}" argo
+    if [ ! -s "$D/cy.names" ]; then echo "  []"; fi
+    echo "proxy-groups:"
+    echo "  - name: 自动选择"
+    echo "    type: url-test"
+    echo "    url: https://www.gstatic.com/generate_204"
+    echo "    interval: 300"
+    if [ -s "$D/cy.names" ]; then echo "    proxies:"; cy_list; else echo "    proxies: [DIRECT]"; fi
+    echo "  - name: 节点选择"
+    echo "    type: select"
+    echo "    proxies:"
+    echo "      - 自动选择"
+    cy_list
+    echo "      - DIRECT"
+    echo "rules:"
+    echo "  - GEOIP,LAN,DIRECT,no-resolve"
+    echo "  - GEOSITE,cn,DIRECT"
+    echo "  - GEOIP,CN,DIRECT"
+    echo "  - MATCH,节点选择"
+    } > "$D/clash.yaml.n" && mv -f "$D/clash.yaml.n" "$D/clash.yaml"
+    rm -f "$D/cy.names"
+    cp -f "$D/clash.yaml" "$D/www/$SUBPATH.yaml"
+}
 make_links() {
     {
     if [ "$PORT_MODE" = reality ]; then
@@ -397,7 +457,10 @@ make_links() {
     say "----------------------------------------------"
     say "订阅(base64)：$SUB"
     SH=""; [ "$PORT_MODE" = http ] && SH=$HOSTADDR; [ -z "$SH" ] && [ -n "${1:-}" ] && SH=$1
+    make_clash "${1:-}"
+    say "Clash/mihomo 配置：$D/clash.yaml"
     [ -n "$SH" ] && say "订阅地址：https://$SH/$SUBPATH"
+    [ -n "$SH" ] && say "Clash 订阅（FlClash / Clash Verge 填这个）：https://$SH/$SUBPATH.yaml"
     [ "$HY2" = y ] && say "hy2 带宽请在客户端里填（建议 上${HY2_UP:-20}/下${HY2_DOWN:-50} Mbps）"
     say "=============================================="
 }
